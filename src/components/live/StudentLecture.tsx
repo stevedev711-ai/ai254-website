@@ -43,6 +43,8 @@ export function StudentLecture({ code }: { code: string }) {
   const lastSeq = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
+  const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState<{ seq: number; ok: boolean } | null>(null);
 
   useEffect(() => setJoin(loadJoin(code)), [code]);
 
@@ -130,6 +132,31 @@ export function StudentLecture({ code }: { code: string }) {
 
   const fontPx = [15, 17, 19, 22][size];
   const latest = segs[segs.length - 1];
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? segs.filter((s) => `${s.english}\n${s.kiswahili ?? ""}`.toLowerCase().includes(needle)) : segs;
+
+  async function copy(s: Seg) {
+    let ok = true;
+    try {
+      await navigator.clipboard.writeText([s.english, s.kiswahili].filter(Boolean).join("\n"));
+    } catch {
+      ok = false;
+    }
+    setCopied({ seq: s.seq, ok });
+    setTimeout(() => setCopied(null), 2000);
+  }
+
+  function downloadTranscript() {
+    if (!session) return;
+    const demo = session.mode === "DEMO" ? "Demonstration · sample content\n" : "";
+    const header = `${session.title}\n${session.courseCode}\n${demo}Automatic transcription and translation may contain errors.\n\n`;
+    const body = segs.map((s) => `EN: ${s.english}\nSW: ${s.kiswahili ?? "(translation unavailable)"}`).join("\n\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([header + body], { type: "text/plain;charset=utf-8" }));
+    a.download = `${session.courseCode.replace(/\s+/g, "")}-transcript.txt`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col lg:h-[calc(100vh-3.5rem-3.25rem)] lg:flex-row">
@@ -163,12 +190,21 @@ export function StudentLecture({ code }: { code: string }) {
               <button className="rounded-md px-2.5 py-1.5 disabled:opacity-40" onClick={() => setSize((s) => Math.max(0, s - 1))} disabled={size === 0} aria-label="Smaller text">A−</button>
               <button className="rounded-md px-2.5 py-1.5 disabled:opacity-40" onClick={() => setSize((s) => Math.min(3, s + 1))} disabled={size === 3} aria-label="Larger text">A+</button>
             </div>
+            <button onClick={downloadTranscript} disabled={segs.length === 0} className="btn-outline btn-sm">Download transcript</button>
             {session.status === "ENDED" ? (
               <Link href="/live/student" className="btn-outline btn-sm ml-auto">Choose another lecture</Link>
             ) : (
               <button onClick={leave} className="btn-outline btn-sm ml-auto">Leave session</button>
             )}
           </div>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search English or Kiswahili…"
+            aria-label="Search this lecture"
+            className="input mt-3 text-sm"
+          />
         </div>
 
         {/* Mobile panel tabs */}
@@ -191,7 +227,8 @@ export function StudentLecture({ code }: { code: string }) {
                 {session.status === "PAUSED" ? "The lecturer has paused the session." : !session.micEnabled ? "The lecturer's microphone is off. Statements will appear here when capture resumes." : "Waiting for the lecturer… statements will appear here as they are spoken."}
               </div>
             )}
-            {segs.map((s) => (
+            {needle && segs.length > 0 && shown.length === 0 && <p className="p-4 text-center text-sm text-slate-500">No statements match your search.</p>}
+            {shown.map((s) => (
               <article key={s.seq} className={`group rounded-xl border bg-surface p-4 transition ${s === latest && session.status === "LIVE" ? "border-cyan-400 shadow-sm" : "border-slate-200"}`}>
                 {view !== "sw" && <p className={view === "both" ? "text-slate-600" : "text-brand-ink"} style={{ fontSize: view === "both" ? fontPx - 2 : fontPx, lineHeight: 1.55 }}>{s.english}</p>}
                 {view !== "en" && (
@@ -206,8 +243,14 @@ export function StudentLecture({ code }: { code: string }) {
                     </button>
                   ))}
                   <button
+                    onClick={() => copy(s)}
+                    className="ml-auto rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-cyan-300 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
+                  >
+                    {copied?.seq === s.seq ? (copied.ok ? "Copied" : "Copy failed") : "Copy"}
+                  </button>
+                  <button
                     onClick={() => setNotes((n) => `${n}${n && !n.endsWith("\n") ? "\n" : ""}• ${s.english}\n  ${s.kiswahili ?? ""}\n`)}
-                    className="ml-auto rounded-md px-2 py-1 text-xs text-slate-500 opacity-100 hover:bg-slate-100 hover:text-cyan-300 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
+                    className="rounded-md px-2 py-1 text-xs text-slate-500 opacity-100 hover:bg-slate-100 hover:text-cyan-300 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
                   >
                     + Add to notes
                   </button>
