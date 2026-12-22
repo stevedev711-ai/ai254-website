@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 export type PublicTerm = {
   id: string;
@@ -21,10 +21,14 @@ const STATUS: Record<PublicTerm["status"], { label: string; cls: string }> = {
   SAMPLE: { label: "Sample", cls: "bg-slate-100 text-slate-500 ring-slate-200" },
 };
 
+const PAGE_SIZE = 50;
+
 export function GlossaryBrowser({ terms }: { terms: PublicTerm[] }) {
   const [q, setQ] = useState("");
   const [subject, setSubject] = useState("");
   const [topic, setTopic] = useState("");
+  const [page, setPage] = useState(0);
+  const topRef = useRef<HTMLDivElement>(null);
 
   const subjects = useMemo(() => [...new Set(terms.map((t) => t.subject))], [terms]);
   const topics = useMemo(() => [...new Set(terms.filter((t) => !subject || t.subject === subject).map((t) => t.topic))].sort(), [terms, subject]);
@@ -39,32 +43,46 @@ export function GlossaryBrowser({ terms }: { terms: PublicTerm[] }) {
     );
   }, [terms, q, subject, topic]);
 
-  const groups = useMemo(() => {
-    const m = new Map<string, PublicTerm[]>();
+  // Group by subject and topic, then show one page of the grouped order at a time
+  const { groups, totals, pages, current } = useMemo(() => {
+    const all = new Map<string, PublicTerm[]>();
     for (const t of shown) {
       const k = `${t.subject} · ${t.topic}`;
-      m.set(k, [...(m.get(k) ?? []), t]);
+      all.set(k, [...(all.get(k) ?? []), t]);
     }
-    return [...m];
-  }, [shown]);
+    const ordered = [...all].flatMap(([name, list]) => list.map((term) => ({ name, term })));
+    const pages = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
+    const current = Math.min(page, pages - 1);
+    const onPage = new Map<string, PublicTerm[]>();
+    for (const { name, term } of ordered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)) {
+      onPage.set(name, [...(onPage.get(name) ?? []), term]);
+    }
+    const totals = new Map([...all].map(([name, list]) => [name, list.length]));
+    return { groups: [...onPage], totals, pages, current };
+  }, [shown, page]);
+
+  function goTo(n: number) {
+    setPage(n);
+    topRef.current?.scrollIntoView({ block: "start" });
+  }
 
   return (
-    <div>
+    <div ref={topRef} className="scroll-mt-24">
       <div className="z-20 -mx-4 mb-6 border-b border-slate-200 bg-page/95 px-4 py-4 backdrop-blur sm:sticky sm:top-16 lg:top-[72px]">
         <div className="grid gap-3 sm:grid-cols-[1fr_200px_260px]">
           <input
             type="search"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); setPage(0); }}
             placeholder="Search English or Kiswahili, e.g. osmosis or seli"
             className="input"
             aria-label="Search the glossary"
           />
-          <select value={subject} onChange={(e) => { setSubject(e.target.value); setTopic(""); }} className="input" aria-label="Subject">
+          <select value={subject} onChange={(e) => { setSubject(e.target.value); setTopic(""); setPage(0); }} className="input" aria-label="Subject">
             <option value="">All subjects</option>
             {subjects.map((s) => <option key={s}>{s}</option>)}
           </select>
-          <select value={topic} onChange={(e) => setTopic(e.target.value)} className="input" aria-label="Topic">
+          <select value={topic} onChange={(e) => { setTopic(e.target.value); setPage(0); }} className="input" aria-label="Topic">
             <option value="">All topics</option>
             {topics.map((t) => <option key={t}>{t}</option>)}
           </select>
@@ -80,7 +98,7 @@ export function GlossaryBrowser({ terms }: { terms: PublicTerm[] }) {
         {groups.map(([name, list]) => (
           <section key={name} aria-label={name}>
             <h2 className="text-lg font-bold">
-              {name} <span className="text-sm font-normal text-slate-500">({list.length})</span>
+              {name} <span className="text-sm font-normal text-slate-500">({totals.get(name)})</span>
             </h2>
             <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
               <table className="w-full text-left text-sm">
@@ -111,6 +129,18 @@ export function GlossaryBrowser({ terms }: { terms: PublicTerm[] }) {
           </section>
         ))}
       </div>
+
+      {pages > 1 && (
+        <nav className="mt-8 flex items-center justify-center gap-4" aria-label="Glossary pages">
+          <button type="button" onClick={() => goTo(current - 1)} disabled={current === 0} aria-label="Previous page" className="btn-outline btn-sm text-lg disabled:cursor-not-allowed disabled:opacity-40">
+            &lt;
+          </button>
+          <p className="text-sm text-slate-500" aria-live="polite">Page {current + 1} of {pages}</p>
+          <button type="button" onClick={() => goTo(current + 1)} disabled={current === pages - 1} aria-label="Next page" className="btn-outline btn-sm text-lg disabled:cursor-not-allowed disabled:opacity-40">
+            &gt;
+          </button>
+        </nav>
+      )}
     </div>
   );
 }
